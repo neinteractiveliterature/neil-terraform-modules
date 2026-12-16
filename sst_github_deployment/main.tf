@@ -275,6 +275,7 @@ resource "aws_iam_role_policy" "deploy" {
           "cloudfront:DescribeKeyValueStore",
           "cloudfront-keyvaluestore:CreateKeyValueStore",
           "cloudfront-keyvaluestore:DescribeKeyValueStore",
+          "cloudfront-keyvaluestore:ListKeys",
           "cloudfront-keyvaluestore:UpdateKeys"
         ],
         "Resource": [
