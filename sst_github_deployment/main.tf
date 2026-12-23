@@ -43,16 +43,26 @@ variable "writable_cloudflare_zones" {
   type = list(string)
 }
 
+variable "create_smtp_user" {
+  type        = bool
+  default     = true
+  description = "Whether to create an IAM user that can send through SES's SMTP interface. Turn it off for apps that send with their function roles instead."
+}
+
 data "aws_caller_identity" "current" {}
 data "aws_region" "current" {}
 
 resource "aws_iam_group" "production" {
+  count = var.create_smtp_user ? 1 : 0
+
   name = "${var.app_name}-production"
 }
 
 resource "aws_iam_group_policy" "production" {
+  count = var.create_smtp_user ? 1 : 0
+
   name  = "${var.app_name}-production"
-  group = aws_iam_group.production.name
+  group = aws_iam_group.production[0].name
 
   policy = <<-EOF
 {
@@ -69,16 +79,22 @@ EOF
 }
 
 resource "aws_iam_user" "production" {
+  count = var.create_smtp_user ? 1 : 0
+
   name = "${var.app_name}-production"
 }
 
 resource "aws_iam_user_group_membership" "production" {
-  user   = aws_iam_user.production.name
-  groups = [aws_iam_group.production.name]
+  count = var.create_smtp_user ? 1 : 0
+
+  user   = aws_iam_user.production[0].name
+  groups = [aws_iam_group.production[0].name]
 }
 
 resource "aws_iam_access_key" "production" {
-  user = aws_iam_user.production.name
+  count = var.create_smtp_user ? 1 : 0
+
+  user = aws_iam_user.production[0].name
 }
 
 resource "aws_iam_role" "deploy" {
@@ -350,7 +366,10 @@ output "cloudflare_account_id" {
 
 output "smtp_url" {
   sensitive = true
-  value = "smtp://${urlencode(aws_iam_access_key.production.id)}:${urlencode(aws_iam_access_key.production.ses_smtp_password_v4)}@email-smtp.${data.aws_region.current.region}.amazonaws.com"
+  value = one([
+    for key in aws_iam_access_key.production :
+    "smtp://${urlencode(key.id)}:${urlencode(key.ses_smtp_password_v4)}@email-smtp.${data.aws_region.current.region}.amazonaws.com"
+  ])
 }
 
 output "aws_deploy_oidc_role" {
