@@ -23,7 +23,7 @@ module "cloudflare_permissions" {
 }
 
 resource "cloudflare_account_token" "deploy" {
-  name = var.name
+  name       = var.name
   account_id = var.cloudflare_account_id
   policies = [
     {
@@ -44,7 +44,7 @@ resource "cloudflare_account_token" "deploy" {
         { id = module.cloudflare_permissions.permission_groups_by_name["DNS Write"].id },
       ]
       resources = jsonencode({
-        for zone in var.writable_cloudflare_zones:
+        for zone in var.writable_cloudflare_zones :
         "com.cloudflare.api.account.zone.${zone}" => "*"
       })
     }
@@ -52,7 +52,8 @@ resource "cloudflare_account_token" "deploy" {
 }
 
 output "cloudflare_api_token" {
-  value = cloudflare_account_token.deploy.value
+  value     = cloudflare_account_token.deploy.value
+  sensitive = true
 }
 
 output "cloudflare_account_id" {

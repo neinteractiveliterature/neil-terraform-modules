@@ -30,7 +30,7 @@ variable "cloudflare_account_id" {
 
 variable "github_repository" {
   type = object({
-    name = string
+    name      = string
     full_name = string
   })
 }
@@ -221,7 +221,7 @@ resource "aws_iam_role_policy" "deploy" {
           "logs:CreateLogGroup",
           "logs:TagResource"
         ],
-        "Resource" :[
+        "Resource" : [
           "arn:aws:logs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/${local.resource_name_pattern}",
           "arn:aws:logs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/${local.resource_name_pattern}:log-stream:"
         ]
@@ -272,21 +272,21 @@ resource "aws_iam_role_policy" "deploy" {
         ]
       },
       {
-        "Sid": "ManageCloudfrontCachePolicies",
-        "Effect": "Allow",
-        "Action": [
+        "Sid" : "ManageCloudfrontCachePolicies",
+        "Effect" : "Allow",
+        "Action" : [
           "cloudfront:CreateCachePolicy",
           "cloudfront:GetCachePolicy",
           "cloudfront:UpdateCachePolicy"
         ],
-        "Resource": [
+        "Resource" : [
           "arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:cache-policy/*"
         ]
       },
       {
-        "Sid": "ManageCloudfrontKVStores",
-        "Effect": "Allow",
-        "Action": [
+        "Sid" : "ManageCloudfrontKVStores",
+        "Effect" : "Allow",
+        "Action" : [
           "cloudfront:CreateKeyValueStore",
           "cloudfront:DescribeKeyValueStore",
           "cloudfront-keyvaluestore:CreateKeyValueStore",
@@ -294,7 +294,7 @@ resource "aws_iam_role_policy" "deploy" {
           "cloudfront-keyvaluestore:ListKeys",
           "cloudfront-keyvaluestore:UpdateKeys"
         ],
-        "Resource": [
+        "Resource" : [
           "arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:key-value-store/*"
         ]
       },
@@ -333,31 +333,32 @@ resource "aws_iam_role_policy" "deploy" {
 module "cloudflare_deploy_token" {
   source = "github.com/neinteractiveliterature/neil-terraform-modules//sst_cloudflare_deploy_token?ref=main"
 
-  name = "${var.app_name} deploy token"
+  name                      = "${var.app_name} deploy token"
   writable_cloudflare_zones = var.writable_cloudflare_zones
-  cloudflare_account_id = var.cloudflare_account_id
+  cloudflare_account_id     = var.cloudflare_account_id
 }
 
 resource "github_actions_secret" "cloudflare_api_token" {
-  repository      = var.github_repository.name
-  secret_name     = "CLOUDFLARE_API_TOKEN"
-  value = module.cloudflare_deploy_token.cloudflare_api_token
+  repository  = var.github_repository.name
+  secret_name = "CLOUDFLARE_API_TOKEN"
+  value       = module.cloudflare_deploy_token.cloudflare_api_token
 }
 
 resource "github_actions_secret" "cloudflare_account_id" {
-  repository      = var.github_repository.name
-  secret_name     = "CLOUDFLARE_ACCOUNT_ID"
-  value = module.cloudflare_deploy_token.cloudflare_account_id
+  repository  = var.github_repository.name
+  secret_name = "CLOUDFLARE_ACCOUNT_ID"
+  value       = module.cloudflare_deploy_token.cloudflare_account_id
 }
 
 resource "github_actions_secret" "aws_oidc_role" {
-  repository      = var.github_repository.name
-  secret_name     = "AWS_OIDC_ROLE"
-  value = aws_iam_role.deploy.arn
+  repository  = var.github_repository.name
+  secret_name = "AWS_OIDC_ROLE"
+  value       = aws_iam_role.deploy.arn
 }
 
 output "cloudflare_api_token" {
-  value = module.cloudflare_deploy_token.cloudflare_api_token
+  value     = module.cloudflare_deploy_token.cloudflare_api_token
+  sensitive = true
 }
 
 output "cloudflare_account_id" {
