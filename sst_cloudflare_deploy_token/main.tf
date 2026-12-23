@@ -19,7 +19,7 @@ variable "cloudflare_account_id" {
 }
 
 module "cloudflare_permissions" {
-  source = "github.com/neinteractiveliterature/neil-terraform-modules//cloudflare_permissions?ref=v1.0.0"
+  source = "../cloudflare_permissions"
 }
 
 resource "cloudflare_account_token" "deploy" {
