@@ -1,4 +1,4 @@
-# Runs an app's release workflow, on its latest release, whenever one of its SSM parameters is created or updated. For
+# Runs an app's deploy workflow, by default its release workflow on its latest release, whenever one of its SSM parameters is created or updated. For
 # apps that read their parameters at deploy time, so that a change can't be left undeployed. It works however the
 # parameter was changed: OpenTofu, the console or the CLI.
 #
@@ -37,6 +37,11 @@ variable "targets" {
   type = map(object({
     repository = string
     workflow   = optional(string, "release.yml")
+    # The branch or tag to deploy, for apps without releases. Point it at what's already deployed, so that a parameter
+    # change doesn't ship new code.
+    ref = optional(string)
+    # workflow_dispatch inputs to pass, such as the stage to deploy
+    inputs = optional(map(string), {})
   }))
   description = "What to redeploy, keyed by parameter path prefix, such as \"/rotator/production/\""
 
