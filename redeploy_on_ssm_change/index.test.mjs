@@ -1,4 +1,4 @@
-// Run with: node --test redeploy_on_ssm_change/index.test.mjs
+// Run from the repository root with: node --test
 import assert from "node:assert/strict";
 import { createVerify, generateKeyPairSync } from "node:crypto";
 import { test } from "node:test";
