@@ -121,6 +121,7 @@ resource "aws_lambda_function" "function" {
   architectures    = ["arm64"]
   handler          = "index.handler"
   timeout          = 30
+  memory_size      = 256 # 128 left almost no headroom, and Lambda gives more CPU with more memory
   filename         = data.archive_file.function.output_path
   source_code_hash = data.archive_file.function.output_base64sha256
 
