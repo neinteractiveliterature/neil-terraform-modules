@@ -30,19 +30,23 @@ async function github(fetch, token, method, path, body) {
   return text ? JSON.parse(text) : undefined;
 }
 
-/** Runs the workflow on the latest release, so that a parameter change never ships unreleased code */
-export async function redeploy({ fetch, appId, privateKey, repository, workflow }) {
+/**
+ * Runs the workflow on the given ref, or else on the latest release, so that a parameter change never ships unreleased
+ * code
+ */
+export async function redeploy({ fetch, appId, privateKey, repository, workflow, ref, inputs }) {
   const jwt = appJwt(appId, privateKey);
   const installation = await github(fetch, jwt, "GET", `/repos/${repository}/installation`);
   const { token } = await github(fetch, jwt, "POST", `/app/installations/${installation.id}/access_tokens`, {
     repositories: [repository.split("/")[1]],
     permissions: { actions: "write", contents: "read" },
   });
-  const release = await github(fetch, token, "GET", `/repos/${repository}/releases/latest`);
+  const target = ref ?? (await github(fetch, token, "GET", `/repos/${repository}/releases/latest`)).tag_name;
   await github(fetch, token, "POST", `/repos/${repository}/actions/workflows/${workflow}/dispatches`, {
-    ref: release.tag_name,
+    ref: target,
+    inputs,
   });
-  return release.tag_name;
+  return target;
 }
 
 async function readParameter(name) {

@@ -47,6 +47,14 @@ test("runs the workflow on the latest release", async () => {
   assert.deepEqual(requests.at(-1).body, { ref: "v1.2.3" });
 });
 
+test("runs the workflow on a fixed ref with inputs, without needing a release", async () => {
+  const { fetch, requests } = fakeGitHub(replies);
+  const inputs = { stage: "production" };
+  assert.equal(await redeploy({ ...options, fetch, ref: "deployed-production", inputs }), "deployed-production");
+  assert.deepEqual(requests.at(-1).body, { ref: "deployed-production", inputs });
+  assert.ok(!requests.some((request) => request.path.endsWith("/releases/latest")));
+});
+
 test("fails loudly when there is no release to deploy", async () => {
   const { fetch } = fakeGitHub({ ...replies, "/repos/org/app/releases/latest": [404, { message: "Not Found" }] });
   await assert.rejects(redeploy({ ...options, fetch }), /releases\/latest failed with 404/);
