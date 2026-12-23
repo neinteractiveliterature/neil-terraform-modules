@@ -18,3 +18,32 @@ jobs:
           node-version: 24 # the Lambda runtime
       # Finds every *.test.mjs (and other default test file names) in the repository
       - run: node --test
+
+  fmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: opentofu/setup-opentofu@v2
+        with:
+          tofu_version: 1.12.0
+      - run: tofu fmt -check -diff -recursive
+
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: opentofu/setup-opentofu@v2
+        with:
+          tofu_version: 1.12.0
+      # Every directory with .tf files is a module. Each is validated on its own, and a failure doesn't hide the others'.
+      - run: |
+          failed=0
+          for module in $(git ls-files '*.tf' | xargs -n1 dirname | sort -u); do
+            echo "::group::$module"
+            { tofu -chdir="$module" init -backend=false -input=false && tofu -chdir="$module" validate; } || {
+              echo "::error::$module is not valid"
+              failed=1
+            }
+            echo "::endgroup::"
+          done
+          exit $failed

@@ -166,7 +166,8 @@ output "cloudfront_distribution" {
 }
 
 output "acm_certificate" {
-  value = aws_acm_certificate.cloudfront_cert
+  value     = aws_acm_certificate.cloudfront_cert
+  sensitive = true
 }
 
 output "cert_validation" {
