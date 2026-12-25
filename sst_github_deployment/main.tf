@@ -36,6 +36,12 @@ variable "github_repository" {
   })
 }
 
+variable "allowed_subjects" {
+  type        = list(string)
+  default     = null
+  description = "Patterns for the OIDC token subjects that may assume the deploy role, such as repo:owner/name:environment:production. By default, any workflow run in github_repository may."
+}
+
 variable "oidc_provider_arn" {
   type = string
 }
@@ -109,7 +115,7 @@ resource "aws_iam_role" "deploy" {
 
       Condition = {
         StringLike = {
-          "token.actions.githubusercontent.com:sub" : "repo:${var.github_repository.full_name}:*"
+          "token.actions.githubusercontent.com:sub" : var.allowed_subjects == null ? ["repo:${var.github_repository.full_name}:*"] : var.allowed_subjects
         }
       }
 
