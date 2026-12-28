@@ -33,24 +33,12 @@ variable "zone_id" {
 }
 
 variable "domain_name" {
-  type    = string
-  default = null
-}
-
-data "cloudflare_zone" "this" {
-  zone_id = var.zone_id
-}
-
-locals {
-  domain_name = (
-    var.domain_name != null ?
-    var.domain_name :
-    data.cloudflare_zone.this.name
-  )
+  type     = string
+  nullable = false
 }
 
 resource "aws_s3_bucket" "redirect_bucket" {
-  bucket = local.domain_name
+  bucket = var.domain_name
 }
 
 resource "aws_s3_bucket_ownership_controls" "redirect_bucket" {
@@ -108,7 +96,7 @@ resource "aws_s3_bucket_website_configuration" "redirect_bucket" {
 
 resource "cloudflare_dns_record" "apex_alias" {
   zone_id = var.zone_id
-  name    = local.domain_name
+  name    = var.domain_name
   type    = "CNAME"
   proxied = true
   content = aws_s3_bucket_website_configuration.redirect_bucket.website_endpoint
@@ -121,7 +109,7 @@ resource "cloudflare_dns_record" "alternative_name_cname" {
   name     = each.key
   type     = "CNAME"
   proxied  = true
-  content  = data.cloudflare_zone.this.name
+  content  = var.domain_name
   ttl      = 1
 }
 
