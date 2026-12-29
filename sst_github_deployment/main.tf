@@ -56,6 +56,12 @@ variable "create_smtp_user" {
   description = "Whether to create an IAM user that can send through SES's SMTP interface. Turn it off for apps that send with their function roles instead."
 }
 
+variable "set_github_secrets" {
+  type        = bool
+  default     = true
+  description = "Whether to set the repository's CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID and AWS_OIDC_ROLE secrets. When several deployments share a repository, only one of them can, since the names would collide."
+}
+
 data "aws_caller_identity" "current" {}
 data "aws_region" "current" {}
 
@@ -345,19 +351,40 @@ module "cloudflare_deploy_token" {
   cloudflare_account_id     = var.cloudflare_account_id
 }
 
+moved {
+  from = github_actions_secret.cloudflare_api_token
+  to   = github_actions_secret.cloudflare_api_token[0]
+}
+
 resource "github_actions_secret" "cloudflare_api_token" {
+  count = var.set_github_secrets ? 1 : 0
+
   repository  = var.github_repository.name
   secret_name = "CLOUDFLARE_API_TOKEN"
   value       = module.cloudflare_deploy_token.cloudflare_api_token
 }
 
+moved {
+  from = github_actions_secret.cloudflare_account_id
+  to   = github_actions_secret.cloudflare_account_id[0]
+}
+
 resource "github_actions_secret" "cloudflare_account_id" {
+  count = var.set_github_secrets ? 1 : 0
+
   repository  = var.github_repository.name
   secret_name = "CLOUDFLARE_ACCOUNT_ID"
   value       = module.cloudflare_deploy_token.cloudflare_account_id
 }
 
+moved {
+  from = github_actions_secret.aws_oidc_role
+  to   = github_actions_secret.aws_oidc_role[0]
+}
+
 resource "github_actions_secret" "aws_oidc_role" {
+  count = var.set_github_secrets ? 1 : 0
+
   repository  = var.github_repository.name
   secret_name = "AWS_OIDC_ROLE"
   value       = aws_iam_role.deploy.arn
