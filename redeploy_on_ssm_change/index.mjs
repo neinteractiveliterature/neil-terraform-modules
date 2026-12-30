@@ -1,5 +1,5 @@
-// Starts a release workflow when an app's SSM parameter changes. No dependencies beyond what the Lambda runtime includes,
-// so that the module needs no build step.
+// Redeploys an app when one of its SSM parameters changes. No dependencies beyond what the Lambda runtime includes, so
+// that the module needs no build step.
 import { createSign } from "node:crypto";
 
 /** A short-lived token that identifies the GitHub App itself */
@@ -30,10 +30,7 @@ async function github(fetch, token, method, path, body) {
   return text ? JSON.parse(text) : undefined;
 }
 
-/**
- * Runs the workflow on the given ref, or else on the latest release, so that a parameter change never ships unreleased
- * code
- */
+/** Runs the workflow on the given ref, or else on the latest release */
 export async function redeploy({ fetch, appId, privateKey, repository, workflow, ref, inputs }) {
   const jwt = appJwt(appId, privateKey);
   const installation = await github(fetch, jwt, "GET", `/repos/${repository}/installation`);
@@ -49,22 +46,47 @@ export async function redeploy({ fetch, appId, privateKey, repository, workflow,
   return target;
 }
 
+async function updateService(input) {
+  const { ECSClient, UpdateServiceCommand } = await import("@aws-sdk/client-ecs");
+  await new ECSClient({}).send(new UpdateServiceCommand(input));
+}
+
+/** Replaces the services' tasks, which keep their current task definitions */
+export async function redeployServices({ updateService, cluster, services }) {
+  await Promise.all(services.map((service) => updateService({ cluster, service, forceNewDeployment: true })));
+}
+
 async function readParameter(name) {
   const { SSMClient, GetParameterCommand } = await import("@aws-sdk/client-ssm");
   const { Parameter } = await new SSMClient({}).send(new GetParameterCommand({ Name: name, WithDecryption: true }));
   return Parameter.Value;
 }
 
-export async function handler(event) {
-  const name = event.detail.name;
-  const target = findTarget(JSON.parse(process.env.TARGETS), name);
-  if (!target) return;
+/** Builds the handler from what it talks to, so that tests can stand in for AWS and GitHub */
+export function createHandler({ env, fetch, readParameter, updateService }) {
+  return async (event) => {
+    const name = event.detail.name;
+    const target = findTarget(JSON.parse(env.TARGETS), name);
+    if (!target) return;
 
-  const tag = await redeploy({
-    fetch,
-    appId: process.env.GITHUB_APP_ID,
-    privateKey: await readParameter(process.env.PRIVATE_KEY_PARAMETER_NAME),
-    ...target,
-  });
-  console.log(`${name} changed: started ${target.workflow} for ${target.repository} at ${tag}`);
+    if (target.ecs) {
+      await redeployServices({ updateService, ...target.ecs });
+      console.log(`${name} changed: redeployed ${target.ecs.services.join(", ")} in ${target.ecs.cluster}`);
+      return;
+    }
+
+    const { repository, workflow, ref, inputs } = target.github_workflow;
+    const tag = await redeploy({
+      fetch,
+      appId: env.GITHUB_APP_ID,
+      privateKey: await readParameter(env.PRIVATE_KEY_PARAMETER_NAME),
+      repository,
+      workflow,
+      ref: ref ?? undefined,
+      inputs,
+    });
+    console.log(`${name} changed: started ${workflow} for ${repository} at ${tag}`);
+  };
 }
+
+export const handler = createHandler({ env: process.env, fetch, readParameter, updateService });

@@ -1,11 +1,17 @@
-# Runs an app's deploy workflow, by default its release workflow on its latest release, whenever one of its SSM parameters is created or updated. For
-# apps that read their parameters at deploy time, so that a change can't be left undeployed. It works however the
-# parameter was changed: OpenTofu, the console or the CLI.
+# Redeploys an app whenever one of its SSM parameters is created or updated, for apps that only read their parameters
+# when they're deployed or started, so that a change can't be left unapplied. It works however the parameter was changed:
+# OpenTofu, the console or the CLI.
+#
+# Each target is redeployed in one of two ways:
+#
+# - github_workflow: runs a workflow in the app's repository, for apps that read their parameters at deploy time.
+# - ecs: forces a new deployment of ECS services, for tasks that read their parameters when they start. The services keep
+#   their current task definition.
 #
 # It only sees parameters in the region it's deployed to, so give it a provider for that region.
 #
-# Before applying, create a GitHub App with "Actions: read and write" and "Contents: read" repository permissions,
-# install it on the repositories, and put its private key in SSM as a SecureString:
+# For github_workflow targets, first create a GitHub App with "Actions: read and write" and "Contents: read" repository
+# permissions, install it on the repositories, and put its private key in SSM as a SecureString:
 #
 #   aws ssm put-parameter --type SecureString --name <private_key_parameter_name> --value file://the-key.pem
 #
@@ -35,13 +41,21 @@ variable "name" {
 
 variable "targets" {
   type = map(object({
-    repository = string
-    workflow   = optional(string, "release.yml")
-    # The branch or tag to deploy, for apps without releases. Point it at what's already deployed, so that a parameter
-    # change doesn't ship new code.
-    ref = optional(string)
-    # workflow_dispatch inputs to pass, such as the stage to deploy
-    inputs = optional(map(string), {})
+    github_workflow = optional(object({
+      repository = string
+      # The workflow's file name, such as "release.yml"
+      workflow = string
+      # What to deploy: set exactly one of these. A ref is a branch or tag; point it at what's already deployed, so that a
+      # parameter change doesn't ship new code.
+      ref            = optional(string)
+      latest_release = optional(bool, false)
+      # workflow_dispatch inputs to pass, such as the stage to deploy
+      inputs = optional(map(string), {})
+    }))
+    ecs = optional(object({
+      cluster  = string
+      services = list(string)
+    }))
   }))
   description = "What to redeploy, keyed by parameter path prefix, such as \"/rotator/production/\""
 
@@ -49,19 +63,49 @@ variable "targets" {
     condition     = alltrue([for prefix in keys(var.targets) : startswith(prefix, "/") && endswith(prefix, "/")])
     error_message = "Each path prefix must start and end with a slash, so that it can't match a neighbouring path."
   }
+
+  validation {
+    condition     = alltrue([for target in values(var.targets) : (target.github_workflow == null) != (target.ecs == null)])
+    error_message = "Each target needs exactly one of github_workflow or ecs."
+  }
+
+  validation {
+    condition = alltrue([
+      for target in values(var.targets) :
+      target.github_workflow == null ? true : (target.github_workflow.ref == null) == target.github_workflow.latest_release
+    ])
+    error_message = "Each github_workflow needs exactly one of ref or latest_release = true."
+  }
+
+  validation {
+    condition     = alltrue([for target in values(var.targets) : target.ecs == null ? true : length(target.ecs.services) > 0])
+    error_message = "Each ecs target needs at least one service."
+  }
 }
 
 variable "github_app_id" {
   type        = string
-  description = "The GitHub App's client ID (or numeric app ID)"
+  default     = null
+  description = "The GitHub App's client ID (or numeric app ID). Required for github_workflow targets."
+
+  validation {
+    condition     = var.github_app_id != null || alltrue([for target in values(var.targets) : target.github_workflow == null])
+    error_message = "github_app_id is required for github_workflow targets."
+  }
 }
 
 variable "private_key_parameter_name" {
   type        = string
-  description = "SecureString parameter holding the GitHub App's private key, encrypted with the default SSM key"
+  default     = null
+  description = "SecureString parameter holding the GitHub App's private key, encrypted with the default SSM key. Required for github_workflow targets."
 
   validation {
-    condition     = startswith(var.private_key_parameter_name, "/")
+    condition     = var.private_key_parameter_name != null || alltrue([for target in values(var.targets) : target.github_workflow == null])
+    error_message = "private_key_parameter_name is required for github_workflow targets."
+  }
+
+  validation {
+    condition     = var.private_key_parameter_name == null ? true : startswith(var.private_key_parameter_name, "/")
     error_message = "The parameter name must start with a slash."
   }
 }
@@ -74,6 +118,16 @@ variable "alarm_actions" {
 
 data "aws_region" "current" {}
 data "aws_caller_identity" "current" {}
+
+locals {
+  arn_suffix = "${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}"
+
+  ecs_service_arns = flatten([
+    for target in values(var.targets) : target.ecs == null ? [] : [
+      for service in target.ecs.services : "arn:aws:ecs:${local.arn_suffix}:service/${target.ecs.cluster}/${service}"
+    ]
+  ])
+}
 
 data "archive_file" "function" {
   type        = "zip"
@@ -99,18 +153,23 @@ resource "aws_iam_role_policy" "function" {
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
-      {
-        Effect   = "Allow"
-        Action   = "ssm:GetParameter"
-        Resource = "arn:aws:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:parameter${var.private_key_parameter_name}"
-      },
-      {
+    Statement = concat(
+      [{
         Effect   = "Allow"
         Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
         Resource = "${aws_cloudwatch_log_group.function.arn}:*"
-      },
-    ]
+      }],
+      var.private_key_parameter_name == null ? [] : [{
+        Effect   = "Allow"
+        Action   = "ssm:GetParameter"
+        Resource = "arn:aws:ssm:${local.arn_suffix}:parameter${var.private_key_parameter_name}"
+      }],
+      length(local.ecs_service_arns) == 0 ? [] : [{
+        Effect   = "Allow"
+        Action   = "ecs:UpdateService"
+        Resource = local.ecs_service_arns
+      }],
+    )
   })
 }
 
@@ -131,11 +190,11 @@ resource "aws_lambda_function" "function" {
   source_code_hash = data.archive_file.function.output_base64sha256
 
   environment {
-    variables = {
+    variables = { for name, value in {
       TARGETS                    = jsonencode(var.targets)
       GITHUB_APP_ID              = var.github_app_id
       PRIVATE_KEY_PARAMETER_NAME = var.private_key_parameter_name
-    }
+    } : name => value if value != null }
   }
 
   depends_on = [aws_cloudwatch_log_group.function, aws_iam_role_policy.function]

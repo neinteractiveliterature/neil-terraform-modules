@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { createVerify, generateKeyPairSync } from "node:crypto";
 import { test } from "node:test";
-import { appJwt, findTarget, redeploy } from "./index.mjs";
+import { appJwt, createHandler, findTarget, redeploy, redeployServices } from "./index.mjs";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", {
   modulusLength: 2048,
@@ -58,4 +58,76 @@ test("runs the workflow on a fixed ref with inputs, without needing a release", 
 test("fails loudly when there is no release to deploy", async () => {
   const { fetch } = fakeGitHub({ ...replies, "/repos/org/app/releases/latest": [404, { message: "Not Found" }] });
   await assert.rejects(redeploy({ ...options, fetch }), /releases\/latest failed with 404/);
+});
+
+test("forces a new deployment of each ECS service", async () => {
+  const calls = [];
+  const updateService = async (input) => calls.push(input);
+  await redeployServices({ updateService, cluster: "production", services: ["web", "worker"] });
+  assert.deepEqual(calls, [
+    { cluster: "production", service: "web", forceNewDeployment: true },
+    { cluster: "production", service: "worker", forceNewDeployment: true },
+  ]);
+});
+
+test("fails loudly when a service can't be redeployed", async () => {
+  const updateService = async ({ service }) => {
+    if (service === "worker") throw new Error("ServiceNotFoundException");
+  };
+  await assert.rejects(
+    redeployServices({ updateService, cluster: "production", services: ["web", "worker"] }),
+    /ServiceNotFoundException/,
+  );
+});
+
+/** A handler whose AWS and GitHub calls are recorded instead of made. Targets are shaped as OpenTofu encodes them. */
+function fakeHandler() {
+  const github = fakeGitHub(replies);
+  const reads = [];
+  const updates = [];
+  const env = {
+    GITHUB_APP_ID: "abc",
+    PRIVATE_KEY_PARAMETER_NAME: "/key",
+    TARGETS: JSON.stringify({
+      "/web/": { ecs: { cluster: "production", services: ["web"] }, github_workflow: null },
+      "/app/": {
+        ecs: null,
+        github_workflow: { repository: "org/app", workflow: "release.yml", ref: null, latest_release: true, inputs: {} },
+      },
+    }),
+  };
+  const handler = createHandler({
+    env,
+    fetch: github.fetch,
+    readParameter: async (name) => (reads.push(name), privateKey),
+    updateService: async (input) => updates.push(input),
+  });
+  const change = (name) => handler({ detail: { name } });
+  return { change, reads, updates, requests: github.requests };
+}
+
+test("redeploys ECS services without touching GitHub or its key", async () => {
+  const { change, reads, updates, requests } = fakeHandler();
+  await change("/web/DATABASE_URL");
+  assert.deepEqual(updates, [{ cluster: "production", service: "web", forceNewDeployment: true }]);
+  assert.deepEqual(reads, []);
+  assert.deepEqual(requests, []);
+});
+
+test("runs a target's workflow with the key from SSM, without touching ECS", async () => {
+  const { change, reads, updates, requests } = fakeHandler();
+  await change("/app/DATABASE_URL");
+  assert.deepEqual(reads, ["/key"]);
+  assert.deepEqual(requests.at(-1), {
+    method: "POST",
+    path: "/repos/org/app/actions/workflows/release.yml/dispatches",
+    body: { ref: "v1.2.3", inputs: {} },
+  });
+  assert.deepEqual(updates, []);
+});
+
+test("ignores a parameter that no target owns", async () => {
+  const { change, reads, updates, requests } = fakeHandler();
+  await change("/other/DATABASE_URL");
+  assert.deepEqual([reads, updates, requests], [[], [], []]);
 });
