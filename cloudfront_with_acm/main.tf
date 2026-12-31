@@ -46,8 +46,11 @@ variable "default_root_object" {
   default = null
 }
 
+# Optional Lambda@Edge function to run on origin responses. To set headers such as Strict-Transport-Security, prefer
+# response_headers_policy_id, which needs no function.
 variable "add_security_headers_arn" {
-  type = string
+  type    = string
+  default = null
 }
 
 # Optional S3 origin. When set, origin_domain_name must be the bucket's regional domain name, and the bucket's policy must
@@ -124,10 +127,14 @@ resource "aws_cloudfront_distribution" "cloudfront_distribution" {
     viewer_protocol_policy = "redirect-to-https"
     compress               = var.compress
 
-    lambda_function_association {
-      event_type   = "origin-response"
-      include_body = false
-      lambda_arn   = var.add_security_headers_arn
+    dynamic "lambda_function_association" {
+      for_each = var.add_security_headers_arn == null ? [] : [var.add_security_headers_arn]
+
+      content {
+        event_type   = "origin-response"
+        include_body = false
+        lambda_arn   = lambda_function_association.value
+      }
     }
   }
 
